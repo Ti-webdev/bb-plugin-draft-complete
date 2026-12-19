@@ -1,0 +1,315 @@
+import { useEffect, useRef, useState } from 'react';
+import { definePluginApp, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model } from '@get-bb/plugin-sdk/app';
+import type { rpcContract } from './server';
+import { arrowPath } from './arrow';
+
+function ModelSettings() {
+  const rpc = useRpc<typeof rpcContract>();
+  const { values } = useSettings();
+  const [model, setModel] = useState<Model>();
+  const [inline, setInline] = useState<Model>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    rpc.call('modelGet').then(setModel, () => setError(true));
+    rpc.call('inlineGet').then(setInline, () => setError(true));
+  }, [rpc]);
+  async function change(next: Model, input = false) {
+    setSaving(true);
+    try {
+      if (input) setInline(await rpc.call('inlineSet', next));
+      else setModel(await rpc.call('modelSet', next));
+      setError(false);
+    }
+    catch { setError(true); }
+    finally { setSaving(false); }
+  }
+  return <>
+    {values?.currentModel === false && model && inline && <>
+      <div>Follow-up cards <Picker value={model} onChange={v => change(v)} allowProviderChange align="start" disabled={saving} /></div>
+      <div>Inline completion <Picker value={inline} onChange={v => change(v, true)} allowProviderChange align="start" disabled={saving} /></div>
+    </>}
+    {values?.currentModel && <p>Suggestions use the provider and model selected in the chat composer.</p>}
+    {error && <p role="alert">Could not load or save model settings.</p>}
+  </>;
+}
+
+function SentMark({ threadId, text }: { threadId: string; text: string }) {
+  const mark = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const source = mark.current!;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const path = document.createElementNS(svg.namespaceURI!, 'path');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Link to sent message');
+    svg.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:90;fill:none;stroke:var(--primary, currentColor);stroke-width:2;stroke-linecap:round;stroke-linejoin:round';
+    svg.append(path);
+    document.body.append(svg);
+    const card = source.closest<HTMLElement>('[data-suggestion]')!;
+    const selector = '[data-timeline-row-id], [data-queued-message-row]';
+    const expected = text.replace(/\s+/g, ' ').trim();
+    let frame = 0;
+    function draw() {
+      frame = 0;
+      const from = card.getBoundingClientRect();
+      const rows = pane.querySelectorAll<HTMLElement>(selector);
+      let d = '';
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i];
+        const box = row.getBoundingClientRect();
+        if (box.bottom < from.top - 300 || box.right < from.left || box.left > from.right || box.top >= from.top) continue;
+        const id = row.dataset.timelineRowId;
+        if (id && (id.includes(':assistant:') || (id.startsWith('thr_') && !id.startsWith(`${threadId}:`)))) continue;
+        if (!row.textContent?.replace(/\s+/g, ' ').includes(expected)) continue;
+        let target = row;
+        row.querySelectorAll<HTMLElement>('p, span, div').forEach(el => {
+          if (el.textContent?.replace(/\s+/g, ' ').trim() === expected) target = el;
+        });
+        if (target === row && row.textContent.replace(/\s+/g, ' ').trim() !== expected) continue;
+        const to = target.getBoundingClientRect();
+        if (to.bottom > 0 && from.bottom <= innerHeight && to.width && to.height) d = arrowPath(from, to, innerWidth);
+        break;
+      }
+      svg.style.display = d ? 'block' : 'none';
+      path.setAttribute('d', d);
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(draw);
+    }
+    const changes = new MutationObserver(schedule);
+    let pane = card;
+    while (pane.parentElement && !pane.querySelector('[data-timeline-row-id]')) pane = pane.parentElement;
+    changes.observe(pane, { childList: true, subtree: true, characterData: true });
+    window.addEventListener('scroll', schedule, true);
+    window.addEventListener('resize', schedule);
+    schedule();
+    return () => {
+      changes.disconnect();
+      window.removeEventListener('scroll', schedule, true);
+      window.removeEventListener('resize', schedule);
+      cancelAnimationFrame(frame);
+      svg.remove();
+    };
+  }, [threadId, text]);
+  return <strong ref={mark} style={{ marginLeft: 4, color: '#4ade80' }}>✓</strong>;
+}
+
+const panels = new Map<string, HTMLElement>();
+const recentCards = new Map<string, { items: string[]; sent: string[] }>();
+
+function Suggestions({ threadId }: { threadId: string }) {
+  const sdk = useSdk();
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string[]>(() => recentCards.get(threadId)?.sent ?? []);
+  async function send(text: string) {
+    setSending(true);
+    try {
+      await sdk.threads.send({ threadId, mode: 'auto', input: [{ type: 'text', text, mentions: [] }] });
+      setSent(previous => [...previous, text]);
+      setStatus('');
+    } catch {
+      setStatus('Could not send message');
+    } finally {
+      setSending(false);
+    }
+  }
+  const composer = useComposer();
+  const rpc = useRpc<typeof rpcContract>();
+  const { values } = useSettings();
+  const [items, setItems] = useState<string[]>(() => recentCards.get(threadId)?.items ?? []);
+  useEffect(() => {
+    if (!items.length) return;
+    recentCards.delete(threadId);
+    if (recentCards.size >= 64) recentCards.delete(recentCards.keys().next().value!);
+    recentCards.set(threadId, { items, sent });
+  }, [threadId, items, sent]);
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sequence = useRef(0);
+  const running = composer.isRunning;
+  const current = values?.currentModel;
+  const { providerId, model, reasoningLevel, serviceTier } = composer.selection ?? {};
+  async function refresh(force = false) {
+    const id = ++sequence.current;
+    const chat = current && providerId && model ? { providerId, model, reasoningLevel: reasoningLevel ?? '', ...(serviceTier && { serviceTier }) } : undefined;
+    setBusy(force || !items.length);
+    try {
+      const result = await rpc.call('suggest', { threadId, force, ...(chat && { chat }) });
+      if (sequence.current !== id) return;
+      if (result.items.length) {
+        setItems(result.items);
+        setSent(previous => previous.filter(item => result.items.includes(item)));
+      }
+      setStatus(result.status);
+    } catch {
+      if (sequence.current === id) setStatus('Could not reach the plugin');
+    } finally {
+      if (sequence.current === id) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    setBusy(false);
+    const timer = !running && current !== undefined ? setTimeout(refresh, 400) : undefined;
+    return () => { clearTimeout(timer); sequence.current++; };
+  }, [running, current, providerId, model, reasoningLevel, serviceTier]);
+  return <section ref={node => { if (node) panels.set(composer.key, node); else panels.delete(composer.key); }}
+    aria-label="Suggested follow-ups" style={{ padding: '6px 10px', fontSize: 13 }}>
+    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <span role="status" style={{ opacity: .75 }}>{busy ? 'Refreshing…' : status || (running ? 'Waiting for the agent to finish' : '')}</span>
+      <button type="button" data-action="refresh" disabled={busy} onClick={() => refresh(true)} style={{ marginLeft: 'auto', cursor: busy ? 'wait' : 'pointer' }}>Refresh</button>
+    </div>
+    {items.map((item, i) => <div key={item} data-suggestion="" style={{ display: 'flex', marginTop: 4, borderRadius: 6, background: 'color-mix(in srgb, currentColor 6%, transparent)' }}>
+      <button type="button" data-action={`send-${i + 1}`} title={sent.includes(item) ? undefined : 'Send now'}
+        disabled={sending || sent.includes(item)} onClick={() => send(item)}
+        style={{ flex: 1, minWidth: 0, textAlign: 'left', padding: '4px 6px', cursor: sending ? 'wait' : sent.includes(item) ? 'default' : 'pointer', overflowWrap: 'anywhere' }}>
+        {i + 1}.{sent.includes(item) && <SentMark threadId={threadId} text={item} />} {item}
+      </button>
+      <button type="button" data-action={`insert-${i + 1}`} title="Add to draft" aria-label={`Add suggestion ${i + 1} to draft`}
+        style={{ padding: '6px 10px', cursor: 'pointer' }}
+        onClick={() => { composer.insert(item, { at: 'end', block: !!composer.text }); composer.focus(); }}>
+        <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+          <path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4" />
+        </svg>
+      </button>
+    </div>)}
+  </section>;
+}
+
+function Panel() {
+  const { scope } = useComposer();
+  return scope.kind === 'thread' ? <Suggestions key={scope.threadId} threadId={scope.threadId} /> : null;
+}
+
+function Completion() {
+  const marker = useRef<HTMLSpanElement>(null);
+  const composer = useComposer();
+  const rpc = useRpc<typeof rpcContract>();
+  const [client] = useState(() => crypto.randomUUID());
+  const cached = useRef({ key: '', prefix: '', full: '' });
+  const progress = useRef<(() => void) | null>(null);
+  useRealtime('draft-progress', payload => {
+    if ((payload as { client?: string } | null)?.client === client) progress.current?.();
+  });
+  const text = composer.text;
+  const { values } = useSettings();
+  const draftChars = Number(values?.draftChars ?? 800);
+  const { providerId, model, reasoningLevel, serviceTier } = composer.selection ?? {};
+  const current = values?.currentModel === true;
+  const threadId = composer.scope.kind === 'thread' ? composer.scope.threadId : undefined;
+  useEffect(() => {
+    if (text.trim().length < 4 || /^\s*\/|(?:sk-|Bearer |PRIVATE KEY|password\s*[:=]|api[_-]?key\s*[:=])/i.test(text)) return;
+    let parent = marker.current?.parentElement;
+    while (parent && !parent.querySelector('[contenteditable=true]')) parent = parent.parentElement;
+    const editor = parent?.querySelector<HTMLElement>('[contenteditable=true]');
+    if (!editor || parent === document.body) return;
+
+    const lifecycle = new AbortController();
+    const { signal } = lifecycle;
+    const ghost = document.createElement('span');
+    ghost.setAttribute('role', 'status');
+    ghost.style.cssText = 'position:fixed;pointer-events:none;user-select:none;white-space:pre;overflow:hidden;text-overflow:ellipsis;opacity:.48;z-index:100;';
+    function dismiss() {
+      lifecycle.abort();
+      ghost.remove();
+    }
+    function caret() {
+      const sel = window.getSelection();
+      if (signal.aborted || document.activeElement !== editor || composer.text !== text || !sel?.isCollapsed || !sel.rangeCount || !editor?.contains(sel.anchorNode)) return;
+      const range = sel.getRangeAt(0);
+      const tail = range.cloneRange();
+      tail.setEnd(editor, editor.childNodes.length);
+      if (!tail.toString()) return range.getBoundingClientRect();
+    }
+    let timer: number;
+    let pending = false;
+    let result = '';
+    const token = crypto.randomUUID();
+    const key = JSON.stringify([composer.key, current, providerId, model]);
+    const previous = cached.current;
+    if (previous.key === key && text.length > previous.prefix.length && previous.full.startsWith(text)) {
+      result = previous.full.slice(text.length);
+    }
+    cached.current = { key, prefix: text, full: text + result };
+    function position() {
+      const rect = caret();
+      if (!rect || !editor || !result) { ghost.remove(); return; }
+      const box = editor.getBoundingClientRect();
+      const node = window.getSelection()?.anchorNode;
+      const style = getComputedStyle(node instanceof Element ? node : node?.parentElement ?? editor);
+      const left = rect.height ? rect.right : box.left;
+      const wrap = box.right - left < 80;
+      Object.assign(ghost.style, { left: `${wrap ? box.left : left}px`,
+        top: `${rect.height ? (wrap ? rect.bottom : rect.top) : box.bottom}px`,
+        maxWidth: `${wrap ? box.width : box.right - left}px`,
+        fontSize: style.fontSize, fontFamily: style.fontFamily, fontWeight: style.fontWeight, fontStyle: style.fontStyle,
+        lineHeight: rect.height ? `${rect.height}px` : style.lineHeight, color: style.color, letterSpacing: style.letterSpacing });
+      if (!ghost.isConnected) document.body.append(ghost);
+    }
+    function display(value: string) {
+      if (signal.aborted) return;
+      result = value;
+      cached.current.full = text + value;
+      ghost.textContent = value;
+      ghost.setAttribute('aria-label', `Press Tab to accept: ${value}`);
+      position();
+    }
+    progress.current = async () => {
+      if (!pending) return;
+      const value = await rpc.call('preview', { token }).catch(() => '');
+      if (pending && value.length > result.length) display(value);
+    };
+    async function request() {
+      if (pending || !caret()) return;
+      pending = true;
+      const chat = current && providerId && model ? { providerId, model, reasoningLevel: reasoningLevel ?? '', ...(serviceTier && { serviceTier }) } : undefined;
+      try { display(await rpc.call('complete', { text: text.slice(-draftChars), client, token, ...(threadId && { threadId }), ...(chat && { chat }) })); }
+      catch { display(''); }
+      finally { pending = false; }
+    }
+    window.addEventListener('keydown', e => {
+        if (!ghost.isConnected || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || !caret()) return;
+        if (e.key !== 'Tab' && e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cached.current.full = '';
+        dismiss();
+        if (e.key === 'Tab') composer.insert(result, { at: 'end' });
+    }, { capture: true, signal });
+    window.addEventListener('scroll', position, { capture: true, signal });
+    window.addEventListener('resize', position, { signal });
+    function schedule() {
+      if (result) return position();
+      clearTimeout(timer);
+      if (!pending) timer = window.setTimeout(request, 150);
+    }
+    document.addEventListener('selectionchange', schedule, { signal });
+    editor.addEventListener('focus', schedule, { signal });
+    editor.addEventListener('blur', () => { if (document.hasFocus()) ghost.remove(); }, { signal });
+    editor.addEventListener('beforeinput', () => ghost.remove(), { signal });
+    if (result) display(result);
+    else schedule();
+    return () => { progress.current = null; clearTimeout(timer); dismiss(); };
+  }, [composer, text, client, rpc, threadId, draftChars, current, providerId, model, reasoningLevel, serviceTier]);
+  return <span hidden ref={marker} />;
+}
+
+export default definePluginApp(app => {
+  function shortcut(id: string, title: string, key: string, shift = false) {
+    const target = (composerKey: string) => panels.get(composerKey)?.querySelector<HTMLButtonElement>(`button[data-action="${id}"]:enabled`);
+    app.composer.experimental_registerCommand({
+      id, title, scopes: ['thread'], defaultShortcut: { key, alt: true, shift },
+      isAvailable: ({ composer }) => !!target(composer.key),
+      run: ({ composer }) => target(composer.key)?.click(),
+    });
+  }
+  for (const n of ['1', '2', '3']) {
+    shortcut(`send-${n}`, `Send suggestion ${n}`, n);
+    shortcut(`insert-${n}`, `Add suggestion ${n} to draft`, n, true);
+  }
+  shortcut('refresh', 'Refresh suggestions', 'r');
+  app.slots.settingsSection({ id: 'model', title: 'Suggestion providers and models', component: ModelSettings });
+  app.composer.customize({ id: 'draft-complete', banners: [
+    { id: 'suggestions', chrome: 'bare', component: Panel },
+    { id: 'completion', chrome: 'bare', component: Completion },
+  ] });
+});
