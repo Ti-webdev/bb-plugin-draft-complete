@@ -132,7 +132,7 @@ function Suggestions({ threadId }: { threadId: string }) {
   async function refresh(force = false) {
     const id = ++sequence.current;
     const chat = current && providerId && model ? { providerId, model, reasoningLevel: reasoningLevel ?? '', ...(serviceTier && { serviceTier }) } : undefined;
-    setBusy(force || !items.length);
+    setBusy(true);
     try {
       const result = await rpc.call('suggest', { threadId, force, ...(chat && { chat }) });
       if (sequence.current !== id) return;
@@ -154,9 +154,22 @@ function Suggestions({ threadId }: { threadId: string }) {
   }, [running, current, providerId, model, reasoningLevel, serviceTier]);
   return <section ref={node => { if (node) panels.set(composer.key, node); else panels.delete(composer.key); }}
     aria-label="Suggested follow-ups" style={{ padding: '6px 10px', fontSize: 13 }}>
-    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span role="status" style={{ opacity: .75 }}>{busy ? 'Refreshing…' : status || (running ? 'Waiting for the agent to finish' : '')}</span>
-      <button type="button" data-action="refresh" disabled={busy} onClick={() => refresh(true)} style={{ marginLeft: 'auto', cursor: busy ? 'wait' : 'pointer' }}>Refresh</button>
+    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+      <span role="status" style={{ flex: 1, minWidth: 0, opacity: running && !busy && !status ? .3 : .75, transition: 'opacity .4s' }}>
+        {busy || (running && !status) ? <svg role="img" aria-label={busy ? 'Refreshing suggestions' : 'Waiting for the agent to finish'}
+          viewBox="0 0 600 20" preserveAspectRatio="none" width="100%" height="20" style={{ display: 'block', overflow: 'hidden' }}>
+          <style>{`@keyframes draft-complete-wave { to { transform: translateX(-300px) } }
+            @media (prefers-reduced-motion: no-preference) { .draft-complete-wave { animation: draft-complete-wave 8s linear infinite } }`}</style>
+          <path className="draft-complete-wave" d="M0 10 q75 -14 150 0 t150 0 150 0 150 0 150 0 150 0"
+            fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+        </svg> : status}
+      </span>
+      <button type="button" data-action="refresh" title="Refresh" aria-label="Refresh" disabled={busy} onClick={() => refresh(true)}
+        style={{ display: 'grid', placeItems: 'center', width: 26, height: 26, cursor: busy ? 'wait' : 'pointer' }}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
+        </svg>
+      </button>
     </div>
     {items.map((item, i) => <div key={item} data-suggestion="" style={{ display: 'flex', marginTop: 4, borderRadius: 6, background: 'color-mix(in srgb, currentColor 6%, transparent)' }}>
       <button type="button" data-action={`send-${i + 1}`} title={sent.includes(item) ? undefined : 'Send now'}

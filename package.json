@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-draft-complete",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "bb-plugin"
@@ -11,14 +11,17 @@
   },
   "bb": {
     "name": "Draft Complete",
-    "description": "Complete drafts with Tab and choose from up to three follow-up messages based on the current thread.",
+    "description": "Complete your draft with Tab, then send or edit up to three suggested follow-ups. A subtle wave shows when suggestions are refreshing.",
     "branding": {
       "icon": "Sparkles"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
   },
-  "bbMarketplace": { "category": "thread-content" },
+  "bbMarketplace": {
+    "category": "thread-content",
+    "screenshots": ["./screenshots/refresh.png", "./screenshots/waiting.png"]
+  },
   "dependencies": {
     "zod": "^4.6.5"
   },

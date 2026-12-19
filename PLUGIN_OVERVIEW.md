@@ -2,7 +2,14 @@
 
 Start typing in the BB composer. Press **Tab** to accept the suggested continuation or **Esc** to dismiss it. Suggestions follow the language of your draft.
 
-After an agent replies, up to three follow-ups appear above the composer. **Clicking a suggestion sends it immediately.** Use the pencil to edit it first.
+After the agent replies, up to three follow-ups appear above the composer. **Click a suggestion to send it immediately**, or use the pencil to add it to your draft for editing. A green check marks the suggestion you sent.
+
+The previews show two states of the wave above the cards:
+
+- **Refreshing suggestions:** The wave brightens while new suggestions are generated. The previous cards stay visible. Click the circular arrow to refresh manually.
+- **Waiting for the agent:** The wave fades while the agent works. Suggestions refresh automatically when the reply is complete.
+
+## Keyboard shortcuts
 
 - **Alt + 1, 2 or 3** — send a suggestion.
 - **Alt + Shift + 1, 2 or 3** — add it to your draft instead.
