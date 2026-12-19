@@ -159,12 +159,16 @@ function Suggestions({ threadId }: { threadId: string }) {
         {busy || (running && !status) ? <svg role="img" aria-label={busy ? 'Refreshing suggestions' : 'Waiting for the agent to finish'}
           viewBox="0 0 600 20" preserveAspectRatio="none" width="100%" height="20" style={{ display: 'block', overflow: 'hidden' }}>
           <style>{`@keyframes draft-complete-wave { to { transform: translateX(-300px) } }
-            @media (prefers-reduced-motion: no-preference) { .draft-complete-wave { animation: draft-complete-wave 8s linear infinite } }`}</style>
+            @keyframes draft-complete-spin { to { transform: rotate(360deg) } }
+            @media (prefers-reduced-motion: no-preference) {
+              .draft-complete-wave { animation: draft-complete-wave 8s linear infinite }
+              .draft-complete-refresh:disabled > svg { animation: draft-complete-spin 4s linear infinite }
+            }`}</style>
           <path className="draft-complete-wave" d="M0 10 q75 -14 150 0 t150 0 150 0 150 0 150 0 150 0"
             fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
         </svg> : status}
       </span>
-      <button type="button" data-action="refresh" title="Refresh" aria-label="Refresh" disabled={busy} onClick={() => refresh(true)}
+      <button type="button" className="draft-complete-refresh" data-action="refresh" title="Refresh" aria-label="Refresh" disabled={busy} onClick={() => refresh(true)}
         style={{ display: 'grid', placeItems: 'center', width: 26, height: 26, cursor: busy ? 'wait' : 'pointer' }}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
