@@ -1,4 +1,20 @@
 import assert from 'node:assert/strict';
+import { draftLine } from './draft.ts';
+const text = { type: { name: 'text' } };
+const br = { type: { name: 'hardBreak' } };
+function line(nodeBefore, nodeAfter, size = 8) {
+  return draftLine('X', { $from: { nodeBefore }, $to: { nodeAfter, pos: 3, depth: 1, doc: { content: { size } } } });
+}
+assert.equal(line(text, text), '\nX\n');
+assert.equal(line(br, text), 'X\n');
+assert.equal(line(text, br), '\nX');
+assert.equal(line(br, br), 'X');
+assert.equal(line(null, text), 'X\n');
+assert.equal(line(text, null), '\nX');
+assert.equal(line(text, null, 4), '\nX\n');
+assert.equal(draftLine('X', ''), 'X\n');
+assert.equal(draftLine('X', 'A'), '\nX\n');
+assert.equal(draftLine('X', 'A\n'), 'X\n');
 import { arrowPath } from './arrow.ts';
 const card = { right: 480, top: 400, height: 32 };
 const message = { right: 455, bottom: 100, height: 40 };

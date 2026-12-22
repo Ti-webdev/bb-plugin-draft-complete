@@ -1,7 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { definePluginApp, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model } from '@get-bb/plugin-sdk/app';
+import { definePluginApp, Markdown, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model, type PluginComposerApi } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import { arrowPath } from './arrow';
+import { draftLine, type DraftSelection } from './draft';
+
+function addToDraft(composer: PluginComposerApi, item: string) {
+  // Tiptap keeps both ends of the selection when the pencil takes focus.
+  type Editor = HTMLElement & { editor?: { state: { selection: DraftSelection } } };
+  let parent = panels.get(composer.key)?.parentElement;
+  while (parent && parent !== document.body) {
+    const editor = parent.querySelector<Editor>('.ProseMirror[contenteditable=true]')?.editor;
+    if (editor) {
+      const text = draftLine(item, editor.state.selection);
+      try {
+        composer.insert(text, { at: 'cursor' });
+        return;
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "This composer isn't on screen.") throw error;
+        break;
+      }
+    }
+    if (parent.hasAttribute('data-promptbox-shell')) break;
+    parent = parent.parentElement;
+  }
+  composer.insert(draftLine(item, composer.text), { at: 'end' });
+  composer.focus();
+}
 
 function ModelSettings() {
   const rpc = useRpc<typeof rpcContract>();
@@ -126,10 +150,13 @@ function Suggestions({ threadId }: { threadId: string }) {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const sequence = useRef(0);
+  const manual = useRef(false);
   const running = composer.isRunning;
   const current = values?.currentModel;
   const { providerId, model, reasoningLevel, serviceTier } = composer.selection ?? {};
   async function refresh(force = false) {
+    if (!force && manual.current) return;
+    manual.current = force;
     const id = ++sequence.current;
     const chat = current && providerId && model ? { providerId, model, reasoningLevel: reasoningLevel ?? '', ...(serviceTier && { serviceTier }) } : undefined;
     setBusy(true);
@@ -144,19 +171,30 @@ function Suggestions({ threadId }: { threadId: string }) {
     } catch {
       if (sequence.current === id) setStatus('Could not reach the plugin');
     } finally {
-      if (sequence.current === id) setBusy(false);
+      if (sequence.current === id) {
+        manual.current = false;
+        setBusy(false);
+      }
     }
   }
   useEffect(() => {
-    setBusy(false);
+    if (!manual.current) setBusy(false);
     const timer = !running && current !== undefined ? setTimeout(refresh, 400) : undefined;
-    return () => { clearTimeout(timer); sequence.current++; };
+    return () => { clearTimeout(timer); if (!manual.current) sequence.current++; };
   }, [running, current, providerId, model, reasoningLevel, serviceTier]);
+  if (composer.layout === 'compact') return null;
   return <section ref={node => { if (node) panels.set(composer.key, node); else panels.delete(composer.key); }}
-    aria-label="Suggested follow-ups" style={{ padding: '6px 10px', fontSize: 13 }}>
+    aria-label="Suggested follow-ups" data-draft-followups="" style={{ minWidth: 0, fontSize: 13 }}>
+    <style>{`
+      .draft-suggestion-text { min-width: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
+      .draft-suggestion-text > :first-child { margin-top: 0; }
+      .draft-suggestion-text > :last-child { margin-bottom: 0; }
+      [data-promptbox-shell] > .grid:has(> [aria-label="To-do list"]) > .contents > [data-draft-followups] { order: 1; }
+      [data-promptbox-shell] > .grid:has(> .contents > [data-draft-followups]) > [aria-label="To-do list"] ~ * { order: 2; }
+    `}</style>
     <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-      <span role="status" style={{ flex: 1, minWidth: 0, opacity: running && !busy && !status ? .3 : .75, transition: 'opacity .4s' }}>
-        {busy || (running && !status) ? <svg role="img" aria-label={busy ? 'Refreshing suggestions' : 'Waiting for the agent to finish'}
+      <span role="status" style={{ flex: 1, minWidth: 0, opacity: .75 }}>
+        {busy ? <svg role="img" aria-label="Refreshing suggestions"
           viewBox="0 0 600 20" preserveAspectRatio="none" width="100%" height="20" style={{ display: 'block', overflow: 'hidden' }}>
           <style>{`@keyframes draft-complete-wave { to { transform: translateX(-300px) } }
             @keyframes draft-complete-spin { to { transform: rotate(360deg) } }
@@ -176,14 +214,16 @@ function Suggestions({ threadId }: { threadId: string }) {
       </button>
     </div>
     {items.map((item, i) => <div key={item} data-suggestion="" style={{ display: 'flex', marginTop: 4, borderRadius: 6, background: 'color-mix(in srgb, currentColor 6%, transparent)' }}>
-      <button type="button" data-action={`send-${i + 1}`} title={sent.includes(item) ? undefined : 'Send now'}
-        disabled={sending || sent.includes(item)} onClick={() => send(item)}
-        style={{ flex: 1, minWidth: 0, textAlign: 'left', padding: '4px 6px', cursor: sending ? 'wait' : sent.includes(item) ? 'default' : 'pointer', overflowWrap: 'anywhere' }}>
-        {i + 1}.{sent.includes(item) && <SentMark threadId={threadId} text={item} />} {item}
-      </button>
+      <div style={{ position: 'relative', display: 'flex', gap: 4, flex: 1, minWidth: 0, padding: '4px 6px' }}>
+        <span>{i + 1}.{sent.includes(item) && <SentMark threadId={threadId} text={item} />}</span>
+        <div inert style={{ minWidth: 0 }}><Markdown className="draft-suggestion-text" content={item} /></div>
+        <button type="button" data-action={`send-${i + 1}`} title={sent.includes(item) ? undefined : 'Send now'}
+          aria-label={`Send suggestion ${i + 1}: ${item}`} disabled={sending || sent.includes(item)} onClick={() => send(item)}
+          style={{ position: 'absolute', inset: 0, background: 'transparent', cursor: sending ? 'wait' : sent.includes(item) ? 'default' : 'pointer' }} />
+      </div>
       <button type="button" data-action={`insert-${i + 1}`} title="Add to draft" aria-label={`Add suggestion ${i + 1} to draft`}
         style={{ padding: '6px 10px', cursor: 'pointer' }}
-        onClick={() => { composer.insert(item, { at: 'end', block: !!composer.text }); composer.focus(); }}>
+        onClick={() => addToDraft(composer, item)}>
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
           <path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4" />
         </svg>
@@ -194,10 +234,16 @@ function Suggestions({ threadId }: { threadId: string }) {
 
 function Panel() {
   const { scope } = useComposer();
-  return scope.kind === 'thread' ? <Suggestions key={scope.threadId} threadId={scope.threadId} /> : null;
+  const { values } = useSettings();
+  return values?.followUps && scope.kind === 'thread' ? <Suggestions key={scope.threadId} threadId={scope.threadId} /> : null;
 }
 
 function Completion() {
+  const { values } = useSettings();
+  return values?.inlineEnabled ? <InlineCompletion /> : null;
+}
+
+function InlineCompletion() {
   const marker = useRef<HTMLSpanElement>(null);
   const composer = useComposer();
   const rpc = useRpc<typeof rpcContract>();

@@ -30,6 +30,8 @@ export const rpcContract = defineRpcContract({
 
 export default function plugin(bb: BbPluginApi) {
   const settings = bb.settings.define({
+    followUps: { type: 'boolean', label: 'Show follow-up suggestions', default: true },
+    inlineEnabled: { type: 'boolean', label: 'Enable inline completion', default: true },
     currentModel: { type: 'boolean', label: 'Use current chat model', default: true },
     inlineChars: { type: 'number', label: 'History characters for inline completion', default: 1500, experimental_schema: z.number().int().min(0).max(64000) },
     messageCount: { type: 'number', label: 'Recent messages (0 disables history and follow-up cards)', default: 6, experimental_schema: z.number().int().min(0).max(50) },
@@ -75,12 +77,14 @@ export default function plugin(bb: BbPluginApi) {
       return next;
     },
     async suggest({ threadId, chat, force }) {
-      const { currentModel, messageCount, historyChars } = await settings.get();
+      const { followUps, currentModel, messageCount, historyChars } = await settings.get();
+      if (!followUps) return { items: [], status: '' };
       const choice = resolveChoice(currentModel, await modelGet(), chat);
       if (!choice) return { items: [], status: 'Select a chat model' };
       const key = JSON.stringify([choice, messageCount, historyChars]);
       const hit = cards.get(threadId);
       if (!force && hit?.key === key) return hit.result;
+      if (force) cache.delete(threadId);
       const signal = AbortSignal.timeout(60000);
       const result = historyFor(threadId, messageCount, historyChars, signal).then(async history => {
         if (!history.length) return { items: [], status: 'No chat history available' };
@@ -104,7 +108,8 @@ export default function plugin(bb: BbPluginApi) {
       const request = new AbortController();
       active.set(client, request);
       try {
-        const { currentModel, messageCount, historyChars, inlineChars, draftChars } = await settings.get();
+        const { inlineEnabled, currentModel, messageCount, historyChars, inlineChars, draftChars } = await settings.get();
+        if (!inlineEnabled) return '';
         const choice = resolveChoice(currentModel, await inlineGet(), chat);
         if (!choice) return '';
         text = text.slice(-draftChars);
