@@ -6,7 +6,7 @@ The wave appears only while suggestions are being generated. Previous cards stay
 
 In the expanded composer, use the text cursor button to toggle inline completion and the speech bubble to toggle follow-up cards. A slash means off. Both settings apply to all chats. You can also change them in **Settings → Plugins → Draft Complete**.
 
-[Both features enabled](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/inline.png) · [Cards only](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/cards.png)
+[Both features enabled](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/both.png) · [Cards only](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/cards.png) · [Inline only](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/inline.png)
 
 ## Keyboard shortcuts
 

@@ -20,7 +20,7 @@
   },
   "bbMarketplace": {
     "category": "thread-content",
-    "screenshots": ["./screenshots/inline.png", "./screenshots/cards.png"]
+    "screenshots": ["./screenshots/both.png", "./screenshots/cards.png", "./screenshots/inline.png"]
   },
   "dependencies": {
     "zod": "^4.6.5"
