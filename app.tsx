@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { definePluginApp, Markdown, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model, type PluginComposerApi } from '@get-bb/plugin-sdk/app';
+import { definePluginApp, Markdown, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_showErrorToast, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model, type PluginComposerApi } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import { arrowPath } from './arrow';
 import { draftLine, type DraftSelection } from './draft';
@@ -232,6 +232,39 @@ function Suggestions({ threadId }: { threadId: string }) {
   </section>;
 }
 
+function SuggestionToggle({ setting, label, path }: { setting: 'followUps' | 'inlineEnabled'; label: string; path: string }) {
+  const sdk = useSdk();
+  const { values } = useSettings();
+  const [saving, setSaving] = useState(false);
+  const enabled = values?.[setting];
+  async function toggle() {
+    setSaving(true);
+    try {
+      await sdk.plugins.updateSettings({ pluginId: 'draft-complete', values: { [setting]: !enabled } });
+    } catch (error) {
+      experimental_showErrorToast({ error, fallbackMessage: `Could not update ${label}` });
+    } finally { setSaving(false); }
+  }
+  return <button type="button" aria-label={label} aria-pressed={enabled === true}
+    title={`${enabled ? 'Disable' : 'Enable'} ${label.toLowerCase()}`} disabled={saving || enabled === undefined}
+    onMouseDown={e => e.preventDefault()} onClick={toggle}
+    style={{ display: 'grid', placeItems: 'center', width: 30, height: 30, borderRadius: 6,
+      cursor: saving ? 'wait' : 'pointer', opacity: enabled ? 1 : .55,
+      background: enabled ? 'color-mix(in srgb, currentColor 9%, transparent)' : 'transparent' }}>
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={path} />
+      {enabled === false && <path d="M3 3l18 18" />}
+    </svg>
+  </button>;
+}
+
+function SuggestionControls() {
+  return <div style={{ display: 'flex', gap: 4 }}>
+    <SuggestionToggle setting="inlineEnabled" label="Inline completion" path="M3 5h6M6 5v14M3 19h6M11 12h1m4 0h1m4 0h.5" />
+    <SuggestionToggle setting="followUps" label="Follow-up suggestions" path="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6" />
+  </div>;
+}
+
 function Panel() {
   const { scope } = useComposer();
   const { values } = useSettings();
@@ -371,8 +404,12 @@ export default definePluginApp(app => {
   }
   shortcut('refresh', 'Refresh suggestions', 'r');
   app.slots.settingsSection({ id: 'model', title: 'Suggestion providers and models', component: ModelSettings });
-  app.composer.customize({ id: 'draft-complete', banners: [
-    { id: 'suggestions', chrome: 'bare', component: Panel },
-    { id: 'completion', chrome: 'bare', component: Completion },
-  ] });
+  app.composer.customize({
+    id: 'draft-complete',
+    actions: [{ id: 'toggles', component: SuggestionControls }],
+    banners: [
+      { id: 'suggestions', chrome: 'bare', component: Panel },
+      { id: 'completion', chrome: 'bare', component: Completion },
+    ],
+  });
 });

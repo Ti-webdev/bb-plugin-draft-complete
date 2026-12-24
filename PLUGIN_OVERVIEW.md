@@ -1,12 +1,12 @@
-# Draft Complete
-
 Start typing in the BB composer. Press **Tab** to accept the suggested continuation or **Esc** to dismiss it. Suggestions follow the language of your draft.
 
 After the agent replies, up to three follow-ups appear above the composer. **Click a suggestion to send it immediately**, or use the pencil to add it to your draft for editing. A green check marks the suggestion you sent.
 
 The wave appears only while suggestions are being generated. Previous cards stay visible while the agent works. Click the circular arrow to refresh manually.
 
-In **Settings → Plugins → Draft Complete**, switch off **Show follow-up suggestions** or **Enable inline completion** independently.
+In the expanded composer, use the text cursor button to toggle inline completion and the speech bubble to toggle follow-up cards. A slash means off. Both settings apply to all chats. You can also change them in **Settings → Plugins → Draft Complete**.
+
+[Both features enabled](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/inline.png) · [Cards only](https://github.com/Ti-webdev/bb-plugin-draft-complete/blob/v0.3.0/screenshots/cards.png)
 
 ## Keyboard shortcuts
 
