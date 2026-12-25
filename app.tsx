@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { definePluginApp, Markdown, useComposer, useRpc, useSdk, useSettings, useRealtime, experimental_showErrorToast, experimental_ProviderModelPicker as Picker, type ExperimentalProviderModelPickerValue as Model, type PluginComposerApi } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import { arrowPath } from './arrow';
@@ -118,6 +118,34 @@ function SentMark({ threadId, text }: { threadId: string; text: string }) {
   return <strong ref={mark} style={{ marginLeft: 4, color: '#4ade80' }}>✓</strong>;
 }
 
+const initialSkeletons = ['76%', '58%', '68%'].map(width => ({ height: 30, lines: [{ left: 10, top: 10, width }] }));
+
+function measureSkeleton(card: HTMLElement) {
+  const box = card.getBoundingClientRect();
+  const text = card.querySelector('[data-draft-text]')!;
+  const nodes = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const lines: { left: number; right: number; center: number }[] = [];
+  // Inline Markdown can split one visual line into several text fragments.
+  for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+    range.selectNodeContents(node);
+    const rects = range.getClientRects();
+    for (let i = 0; i < rects.length; i++) {
+      const rect = rects[i];
+      if (!rect.width) continue;
+      const center = rect.top + rect.height / 2;
+      const last = lines.at(-1);
+      if (last && last.center >= rect.top && last.center < rect.bottom) {
+        last.left = Math.min(last.left, rect.left);
+        last.right = Math.max(last.right, rect.right);
+      } else lines.push({ left: rect.left, right: rect.right, center });
+    }
+  }
+  return {
+    height: box.height,
+    lines: lines.map(({ left, right, center }) => ({ left: left - box.left, top: center - box.top - 5, width: `${right - left}px` })),
+  };
+}
 const panels = new Map<string, HTMLElement>();
 const recentCards = new Map<string, { items: string[]; sent: string[] }>();
 
@@ -149,6 +177,22 @@ function Suggestions({ threadId }: { threadId: string }) {
   }, [threadId, items, sent]);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
+  const [skeletons, setSkeletons] = useState(initialSkeletons);
+  const loadingHeight = useRef(0);
+  useLayoutEffect(() => {
+    const panel = panels.get(composer.key);
+    if (!panel) return;
+    const height = panel.offsetHeight;
+    const from = loadingHeight.current;
+    loadingHeight.current = busy ? height : 0;
+    if (!busy && from && from !== height && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const animation = panel.animate([
+        { height: `${from}px`, overflow: 'clip' },
+        { height: `${height}px`, overflow: 'clip' },
+      ], { duration: 180, easing: 'ease-out' });
+      return () => animation.cancel();
+    }
+  }, [busy, composer.key]);
   const sequence = useRef(0);
   const manual = useRef(false);
   const running = composer.isRunning;
@@ -159,6 +203,10 @@ function Suggestions({ threadId }: { threadId: string }) {
     manual.current = force;
     const id = ++sequence.current;
     const chat = current && providerId && model ? { providerId, model, reasoningLevel: reasoningLevel ?? '', ...(serviceTier && { serviceTier }) } : undefined;
+    const cards = panels.get(composer.key)?.querySelectorAll<HTMLElement>('[data-suggestion]');
+    if (cards?.length) {
+      setSkeletons(Array.from(cards, measureSkeleton));
+    }
     setBusy(true);
     try {
       const result = await rpc.call('suggest', { threadId, force, ...(chat && { chat }) });
@@ -186,49 +234,66 @@ function Suggestions({ threadId }: { threadId: string }) {
   return <section ref={node => { if (node) panels.set(composer.key, node); else panels.delete(composer.key); }}
     aria-label="Suggested follow-ups" data-draft-followups="" style={{ minWidth: 0, fontSize: 13 }}>
     <style>{`
+      [data-draft-followups] { position: relative; display: flow-root; }
+      [data-draft-followups] > .draft-card { display: flex; margin-top: 4px; min-height: 30px; line-height: 20px; }
+      .draft-card[data-suggestion] { border-radius: 6px; background: color-mix(in srgb, currentColor 6%, transparent); }
+      .draft-toolbar { display: flex; align-items: center; gap: 6px; }
+      .draft-toolbar:has(+ .draft-card) { position: absolute; top: 6px; right: 0; }
+      .draft-toolbar + .draft-card { margin-right: 32px; border-radius: 6px 10px 10px 6px; }
+      .draft-complete-refresh { border-radius: 8px; flex-shrink: 0; }
+      .draft-card.draft-skeleton { position: relative; overflow: clip; }
+      @media (hover: hover) {
+        .draft-card:not(:hover) > [data-action^="insert-"]:not(:focus-visible) { opacity: 0; }
+      }
+      .draft-skeleton > span { position: absolute; height: 10px; border-radius: 4px; background: currentColor; opacity: .13; }
+      @keyframes draft-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+      @keyframes draft-complete-spin { to { transform: rotate(360deg) } }
+      @media (prefers-reduced-motion: no-preference) {
+        .draft-skeleton > span {
+          background: linear-gradient(100deg, transparent 38%, currentColor 50%, transparent 62%) 0 0 / 200% 100% color-mix(in srgb, currentColor 45%, transparent);
+          opacity: .29;
+          animation: draft-shimmer 2.4s linear infinite;
+        }
+        .draft-complete-refresh:disabled > svg { animation: draft-complete-spin 4s linear infinite; }
+      }
       .draft-suggestion-text { min-width: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
       .draft-suggestion-text > :first-child { margin-top: 0; }
       .draft-suggestion-text > :last-child { margin-bottom: 0; }
       [data-promptbox-shell] > .grid:has(> [aria-label="To-do list"]) > .contents > [data-draft-followups] { order: 1; }
       [data-promptbox-shell] > .grid:has(> .contents > [data-draft-followups]) > [aria-label="To-do list"] ~ * { order: 2; }
     `}</style>
-    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-      <span role="status" style={{ flex: 1, minWidth: 0, opacity: .75 }}>
-        {busy ? <svg role="img" aria-label="Refreshing suggestions"
-          viewBox="0 0 600 20" preserveAspectRatio="none" width="100%" height="20" style={{ display: 'block', overflow: 'hidden' }}>
-          <style>{`@keyframes draft-complete-wave { to { transform: translateX(-300px) } }
-            @keyframes draft-complete-spin { to { transform: rotate(360deg) } }
-            @media (prefers-reduced-motion: no-preference) {
-              .draft-complete-wave { animation: draft-complete-wave 8s linear infinite }
-              .draft-complete-refresh:disabled > svg { animation: draft-complete-spin 4s linear infinite }
-            }`}</style>
-          <path className="draft-complete-wave" d="M0 10 q75 -14 150 0 t150 0 150 0 150 0 150 0 150 0"
-            fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-        </svg> : status}
+    <div className="draft-toolbar">
+      <span role="status" style={busy || items.length ? { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' } : { flex: 1, minWidth: 0, opacity: .75 }}>
+        {busy ? 'Refreshing suggestions' : status}
       </span>
-      <button type="button" className="draft-complete-refresh" data-action="refresh" title="Refresh" aria-label="Refresh" disabled={busy} onClick={() => refresh(true)}
+      <button type="button" className="draft-complete-refresh" data-action="refresh" title={status && !busy ? `${status} — Refresh` : 'Refresh'} aria-label="Refresh" disabled={busy} onClick={() => refresh(true)}
         style={{ display: 'grid', placeItems: 'center', width: 26, height: 26, cursor: busy ? 'wait' : 'pointer' }}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
         </svg>
       </button>
     </div>
-    {items.map((item, i) => <div key={item} data-suggestion="" style={{ display: 'flex', marginTop: 4, borderRadius: 6, background: 'color-mix(in srgb, currentColor 6%, transparent)' }}>
+    {busy ? skeletons.map(({ height, lines }, i) =>
+      <div key={i} className="draft-card draft-skeleton" aria-hidden="true" style={{ height }}>
+        {lines.map((style, j) => <span key={j} style={style} />)}
+      </div>) :
+    items.map((item, i) => <div key={item} data-suggestion="" className="draft-card">
       <div style={{ position: 'relative', display: 'flex', gap: 4, flex: 1, minWidth: 0, padding: '4px 6px' }}>
         <span>{i + 1}.{sent.includes(item) && <SentMark threadId={threadId} text={item} />}</span>
-        <div inert style={{ minWidth: 0 }}><Markdown className="draft-suggestion-text" content={item} /></div>
+        <div inert data-draft-text="" style={{ minWidth: 0 }}><Markdown className="draft-suggestion-text" content={item} /></div>
         <button type="button" data-action={`send-${i + 1}`} title={sent.includes(item) ? undefined : 'Send now'}
           aria-label={`Send suggestion ${i + 1}: ${item}`} disabled={sending || sent.includes(item)} onClick={() => send(item)}
           style={{ position: 'absolute', inset: 0, background: 'transparent', cursor: sending ? 'wait' : sent.includes(item) ? 'default' : 'pointer' }} />
       </div>
       <button type="button" data-action={`insert-${i + 1}`} title="Add to draft" aria-label={`Add suggestion ${i + 1} to draft`}
-        style={{ padding: '6px 10px', cursor: 'pointer' }}
+        style={{ display: 'grid', placeItems: 'center', border: 0, background: 'transparent', padding: '6px 10px', cursor: 'pointer' }}
         onClick={() => addToDraft(composer, item)}>
         <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
           <path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4" />
         </svg>
       </button>
     </div>)}
+    {!busy && items.length > 0 && status && <div aria-hidden="true" style={{ opacity: .75 }}>{status}</div>}
   </section>;
 }
 

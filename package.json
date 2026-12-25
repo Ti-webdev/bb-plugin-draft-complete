@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-draft-complete",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "keywords": [
     "bb-plugin"
@@ -20,7 +20,7 @@
   },
   "bbMarketplace": {
     "category": "thread-content",
-    "screenshots": ["./screenshots/both.png", "./screenshots/cards.png", "./screenshots/inline.png"]
+    "screenshots": ["./screenshots/both.png", "./screenshots/cards.png", "./screenshots/loading.png", "./screenshots/inline.png"]
   },
   "dependencies": {
     "zod": "^4.6.5"
